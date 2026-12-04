@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#14532d">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icono.svg">
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js" defer></script>
+<title>Recorridos S&amp;H</title>
+<style>
+:root{--verde:#15803d;--verde-osc:#14532d;--rojo:#b91c1c;--ambar:#b45309;--gris:#6b7280;--fondo:#f3f4f6;--borde:#d1d5db}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fondo);color:#111827;font-size:18px}
+header{background:var(--verde-osc);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:5}
+header h1{font-size:20px;margin:0;flex:1}
+.pill{font-size:14px;padding:4px 10px;border-radius:999px;background:#ffffff22;white-space:nowrap}
+.pill.off{background:#b91c1c}
+main{padding:16px;max-width:900px;margin:0 auto}
+.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 1px 3px #0001}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:18px;font-size:20px;font-weight:600;cursor:pointer;margin:8px 0}
+.btn.pri{background:var(--verde);color:#fff}
+.btn.sec{background:#e5e7eb;color:#111827}
+.btn.peligro{background:#fee2e2;color:var(--rojo)}
+.btn.chico{padding:10px;font-size:16px;display:inline-block;width:auto}
+.btn:disabled{opacity:.5}
+.muted{color:var(--gris);font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
+.persona{padding:18px 10px;border:2px solid var(--borde);border-radius:12px;background:#fff;font-size:17px;font-weight:600;cursor:pointer}
+.persona.sel{border-color:var(--verde);background:#dcfce7}
+.planta h3{margin:14px 0 6px;font-size:17px;display:flex;justify-content:space-between}
+.area{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;background:#f9fafb;margin-bottom:4px;font-size:16px}
+.area.ok{background:#dcfce7}
+.area.mal{background:#fee2e2}
+.area .ico{width:22px;text-align:center}
+.barra{height:12px;background:#e5e7eb;border-radius:6px;overflow:hidden;margin:8px 0}
+.barra div{height:100%;background:var(--verde)}
+.item{padding:12px 0;border-bottom:1px solid #e5e7eb}
+.item p{margin:0 0 8px;font-weight:600}
+.opciones{display:flex;gap:8px}
+.opciones button{flex:1;padding:14px;font-size:18px;border-radius:10px;border:2px solid var(--borde);background:#fff;font-weight:600}
+.opciones button.si.on{background:var(--verde);border-color:var(--verde);color:#fff}
+.opciones button.no.on{background:var(--rojo);border-color:var(--rojo);color:#fff}
+.opciones button.na.on{background:var(--gris);border-color:var(--gris);color:#fff}
+textarea,input[type=text]{width:100%;font-size:18px;padding:12px;border:2px solid var(--borde);border-radius:10px;font-family:inherit}
+.fotos{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.fotos div{position:relative}
+.fotos img{width:100px;height:100px;object-fit:cover;border-radius:8px}
+.fotos button{position:absolute;top:-6px;right:-6px;border-radius:50%;border:0;background:var(--rojo);color:#fff;width:28px;height:28px;font-size:16px}
+.modal{position:fixed;inset:0;background:#000d;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px}
+.modal video{width:100%;max-width:600px;border-radius:12px;background:#000}
+.modal .marco{color:#fff;margin:10px 0;text-align:center}
+.aviso{background:#fef3c7;color:#78350f;padding:12px;border-radius:10px;font-size:15px;margin-bottom:12px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:12px 18px;border-radius:10px;z-index:30;font-size:16px;max-width:90%}
+.hist{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eee;font-size:15px}
+.oculto{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>Recorridos S&amp;H</h1>
+  <span id="pendientes" class="pill oculto"></span>
+  <span id="conexion" class="pill">…</span>
+</header>
+<main id="vista"></main>
+<input type="file" id="camFoto" accept="image/*" capture="environment" class="oculto">
+<script>
+"use strict";
+// ---------------- Datos locales (IndexedDB) ----------------
+const DB_NAME = "recorridos_sh", STORE = "recorridos";
+let db;
+function abrirDB(){return new Promise((ok,err)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore(STORE,{keyPath:"id"});r.onsuccess=()=>{db=r.result;ok()};r.onerror=()=>err(r.error)})}
+function tx(mode){return db.transaction(STORE,mode).objectStore(STORE)}
+function guardar(rec){return new Promise((ok,err)=>{const r=tx("readwrite").put(rec);r.onsuccess=()=>ok();r.onerror=()=>err(r.error)})}
+function todos(){return new Promise((ok,err)=>{const r=tx("readonly").getAll();r.onsuccess=()=>ok(r.result||[]);r.onerror=()=>err(r.error)})}
+function borrar(id){return new Promise(ok=>{const r=tx("readwrite").delete(id);r.onsuccess=()=>ok()})}
+
+// ---------------- Utilidades ----------------
+const $=s=>document.querySelector(s);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function hora(ms){return new Date(ms).toLocaleTimeString("es-MX",{hour:"2-digit",minute:"2-digit"})}
+function fecha(ms){return new Date(ms).toLocaleDateString("es-MX",{day:"2-digit",month:"short"})}
+function toast(t,ms=2500){const d=document.createElement("div");d.className="toast";d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),ms)}
+const hm=s=>{const[a,b]=s.split(":").map(Number);return a*60+b};
+
+// ---------------- Estado ----------------
+let cfg=null, recs=[], enLinea=false, sincronizando=false;
+let persona=localStorage.getItem("persona")||"";
+let tablet=localStorage.getItem("tablet")||("Tablet-"+uid().slice(-4).toUpperCase());
+localStorage.setItem("tablet",tablet);
+let pantalla="inicio", puntoActual=null, borrador=null;
+
+const API=(window.RSH_API||"").trim();
+async function cargarConfig(){
+  if(API){try{const r=await fetchT(API+"?accion=config",15000);if(r.ok){const j=await r.json();if(j.ok&&j.config&&j.config.puntos.length){cfg=j.config;localStorage.setItem("cfg",JSON.stringify(cfg));return}}}catch(e){}}
+  const c=localStorage.getItem("cfg"); if(c) cfg=JSON.parse(c);
+}
+function fetchT(url,ms,opt={}){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(url,{...opt,signal:c.signal}).finally(()=>clearTimeout(t))}
+
+function asignar(ms){
+  const d=new Date(ms), min=d.getHours()*60+d.getMinutes();
+  let ti=cfg.turnos.length-1;
+  for(let i=0;i<cfg.turnos.length;i++){const t=cfg.turnos[i];let dur=(hm(t.fin)-hm(t.inicio)+1440)%1440||1440;if((min-hm(t.inicio)+1440)%1440<dur){ti=i;break}}
+  let best=0,bd=1e9;cfg.turnos[ti].recorridos.forEach((h,ri)=>{let x=(min-hm(h)+1440)%1440;if(x>720)x=1440-x;if(x<bd){bd=x;best=ri}});
+  return {turno:cfg.turnos[ti].nombre,num:best+1,prog:cfg.turnos[ti].recorridos[best]};
+}
+function activo(){return recs.find(r=>!r.cerrado)}
+function puntoPorId(id){return cfg.puntos.find(p=>p.id===id)}
+
+async function refrescar(){
+  recs=(await todos()).sort((a,b)=>b.inicio-a.inicio);
+  const a=activo();
+  if(a && cfg){const ult=Math.max(a.inicio,...a.registros.map(r=>r.hora));if(Date.now()-ult>(cfg.cierre_automatico_min||180)*60000){a.cerrado=true;a.fin=ult;a.pendiente=true;await guardar(a)}}
+  const pend=recs.filter(r=>r.pendiente).length;
+  const p=$("#pendientes");p.textContent=pend+" por subir";p.classList.toggle("oculto",!pend);
+  render();
+}
+
+// ---------------- Conexión y sincronización ----------------
+async function revisarConexion(){
+  if(!navigator.onLine||!API){enLinea=false}else{try{const r=await fetchT(API+"?accion=ping",12000);enLinea=r.ok}catch(e){enLinea=false}}
+  const c=$("#conexion");c.textContent=enLinea?"En línea":"Sin conexión";c.classList.toggle("off",!enLinea);
+  if(enLinea) sincronizar(false);
+}
+async function sincronizar(avisar){
+  if(sincronizando) return; sincronizando=true;
+  let subidos=0, errores=0;
+  try{
+    const ahora=Date.now();
+    // los recorridos terminados se suben de inmediato; el que está en curso, máximo cada 10 min (o con "Subir ahora")
+    for(const r of recs.filter(x=>x.pendiente && (x.cerrado || avisar || ahora-(x.ultimoEnvio||0)>10*60000))){
+      try{
+        if(!r.cerrado){const a=(await todos()).find(x=>x.id===r.id);if(a){a.ultimoEnvio=ahora;await guardar(a)}}
+        const res=await fetchT(API,180000,{method:"POST",body:JSON.stringify(r)});
+        if(!res.ok) throw new Error("HTTP "+res.status);
+        const j=await res.json();
+        if(!j.ok) throw new Error(j.error||"Error del servidor");
+        const actual=(await todos()).find(x=>x.id===r.id);
+        if(actual){
+          for(const rg of actual.registros){const enviado=r.registros.find(x=>x.id===rg.id);if(enviado && j.fotos[rg.id] && JSON.stringify(enviado.fotos)===JSON.stringify(rg.fotos)) rg.fotos=j.fotos[rg.id]}
+          // solo se marca subido si no cambió mientras se enviaba
+          if(JSON.stringify(actual.registros.map(x=>x.id))===JSON.stringify(r.registros.map(x=>x.id)) && actual.cerrado===r.cerrado) actual.pendiente=false;
+          await guardar(actual);
+        }
+        subidos++;
+      }catch(e){errores++}
+    }
+    // limpieza: borrar de la tablet los recorridos subidos con más de 7 días
+    for(const r of recs){if(!r.pendiente && r.cerrado && Date.now()-r.inicio>7*864e5) await borrar(r.id)}
+  }finally{sincronizando=false}
+  if(avisar) toast(errores?`No se pudieron subir ${errores}. Se intentará de nuevo.`:(subidos?`Subidos: ${subidos}`:"Todo está al día"));
+  await refrescar();
+}
+
+// ---------------- Pantallas ----------------
+function render(){
+  const v=$("#vista");
+  if(!API){v.innerHTML=`<div class="card"><h2>Falta configurar</h2><p>Escribe la dirección del script de Google en el archivo <b>config.js</b> (ver instructivo).</p></div>`;return}
+  if(!cfg){v.innerHTML=`<div class="card"><h2>Sin configuración</h2><p>Conecta la tablet a internet y abre esta página una vez para descargar la lista de áreas.</p><button class="btn pri" onclick="location.reload()">Reintentar</button></div>`;return}
+  if(!persona || pantalla==="persona") return renderPersona(v);
+  if(pantalla==="checklist") return renderChecklist(v);
+  renderInicio(v);
+}
+
+function renderPersona(v){
+  v.innerHTML=`<div class="card"><h2>¿Quién hace el recorrido?</h2><div class="grid">${cfg.personal.map(p=>`<button class="persona ${p===persona?"sel":""}" data-p="${esc(p)}">${esc(p)}</button>`).join("")}</div></div>`;
+  v.querySelectorAll(".persona").forEach(b=>b.onclick=()=>{persona=b.dataset.p;localStorage.setItem("persona",persona);pantalla="inicio";render()});
+}
+
+function renderInicio(v){
+  const a=activo();
+  let h=`<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div class="muted">Responsable</div><b>${esc(persona)}</b></div><button class="btn sec chico" id="cambiar">Cambiar</button></div></div>`;
+  if(!window.isSecureContext || !navigator.mediaDevices){
+    h+=`<div class="aviso">Esta página no tiene acceso a la cámara. Ábrela desde la dirección https:// del instructivo. Mientras tanto puedes capturar el código a mano, pero quedará marcado.</div>`;
+  }
+  if(a){
+    const s=asignar(a.registros.length?Math.min(...a.registros.map(r=>r.hora)):a.inicio);
+    const hechos=new Set(a.registros.map(r=>r.punto));
+    const pct=Math.round(hechos.size/cfg.puntos.length*100);
+    const mins=Math.round((Date.now()-a.inicio)/60000);
+    h+=`<div class="card"><div class="muted">${esc(s.turno)} · Recorrido ${s.num} (programado ${s.prog})</div>
+      <h2 style="margin:6px 0">${hechos.size} de ${cfg.puntos.length} áreas · ${mins} min</h2>
+      <div class="barra"><div style="width:${pct}%"></div></div>
+      <button class="btn pri" id="escanear">📷 Escanear QR del área</button>
+      <button class="btn peligro" id="terminar">Terminar recorrido</button></div>`;
+    const plantas=[...new Set(cfg.puntos.map(p=>p.planta))];
+    h+=`<div class="card">`;
+    for(const pl of plantas){
+      const ps=cfg.puntos.filter(p=>p.planta===pl);const n=ps.filter(p=>hechos.has(p.id)).length;
+      h+=`<div class="planta"><h3><span>${esc(pl)}</span><span class="muted">${n}/${ps.length}</span></h3>`;
+      for(const p of ps){const rg=a.registros.find(r=>r.punto===p.id);const mal=rg&&rg.respuestas.includes("No");
+        h+=`<div class="area ${rg?(mal?"mal":"ok"):""}"><span class="ico">${rg?(mal?"⚠️":"✅"):"○"}</span><span style="flex:1">${esc(p.nombre)}</span><span class="muted">${rg?hora(rg.hora):esc(p.id)}</span></div>`}
+      h+=`</div>`;
+    }
+    h+=`</div>`;
+  }else{
+    h+=`<div class="card"><h2 style="margin-top:0">Sin recorrido activo</h2><p class="muted">El recorrido empieza al escanear la primera área.</p><button class="btn pri" id="escanear">📷 Escanear QR para iniciar</button></div>`;
+  }
+  const hist=recs.filter(r=>r.cerrado).slice(0,10);
+  h+=`<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Recorridos recientes</h3><button class="btn sec chico" id="subir">Subir ahora</button></div>`;
+  h+=hist.length?hist.map(r=>{const s=asignar(r.registros.length?Math.min(...r.registros.map(x=>x.hora)):r.inicio);return `<div class="hist"><span>${fecha(r.inicio)} ${hora(r.inicio)} · ${esc(s.turno)} R${s.num} · ${esc(r.persona)}</span><span>${new Set(r.registros.map(x=>x.punto)).size}/${cfg.puntos.length} ${r.pendiente?"⏳":"☁️"}</span></div>`}).join(""):`<p class="muted">Aún no hay recorridos.</p>`;
+  h+=`<p class="muted">⏳ guardado en la tablet · ☁️ ya está en Google · ${esc(tablet)}</p></div>`;
+  v.innerHTML=h;
+  $("#cambiar").onclick=()=>{pantalla="persona";render()};
+  $("#escanear").onclick=abrirEscaner;
+  $("#subir").onclick=()=>{if(!enLinea){toast("Sin conexión. Se subirá al volver a tener internet.");revisarConexion();return}sincronizar(true)};
+  const t=$("#terminar");if(t)t.onclick=terminar;
+}
+
+async function terminar(){
+  const a=activo();const n=new Set(a.registros.map(r=>r.punto)).size;
+  const falta=cfg.puntos.length-n;
+  if(!confirm(falta?`Faltan ${falta} áreas por revisar. ¿Terminar de todas formas?`:"¿Terminar el recorrido?")) return;
+  a.cerrado=true;a.fin=Date.now();a.pendiente=true;await guardar(a);
+  toast("Recorrido terminado");await refrescar();if(enLinea)sincronizar(false);
+}
+
+// ---------------- Escáner ----------------
+let stream=null, scanTimer=null;
+async function abrirEscaner(){
+  const m=document.createElement("div");m.className="modal";m.id="modal";
+  const puedeCamara=window.isSecureContext && navigator.mediaDevices && ("BarcodeDetector" in window || typeof jsQR==="function");
+  m.innerHTML=`${puedeCamara?`<video id="vid" playsinline muted></video><div class="marco">Apunta al código QR del área</div>`:""}
+    <div style="width:100%;max-width:600px;background:#fff;border-radius:12px;padding:12px;margin-top:10px">
+      <div class="muted">${puedeCamara?"¿El QR está dañado? Escribe el código impreso:":"Escribe el código impreso bajo el QR (ej. P-05):"}</div>
+      <div style="display:flex;gap:8px;margin-top:6px"><input type="text" id="manual" placeholder="P-05" style="text-transform:uppercase"><button class="btn pri chico" id="okManual">OK</button></div>
+    </div>
+    <button class="btn sec" style="max-width:600px" id="cerrarEsc">Cancelar</button>`;
+  document.body.appendChild(m);
+  $("#cerrarEsc").onclick=cerrarEscaner;
+  $("#okManual").onclick=()=>{const v=$("#manual").value.trim().toUpperCase();if(!puntoPorId(v)){toast("Código no encontrado");return}cerrarEscaner();abrirPunto(v,true)};
+  if(!puedeCamara) return;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});
+    const vid=$("#vid");vid.srcObject=stream;await vid.play();
+    let det=null;
+    if("BarcodeDetector" in window){try{const f=await BarcodeDetector.getSupportedFormats();if(f.includes("qr_code"))det=new BarcodeDetector({formats:["qr_code"]})}catch(e){}}
+    const cv=document.createElement("canvas"),cx=cv.getContext("2d",{willReadFrequently:true});
+    const leer=async()=>{
+      if(det){const cods=await det.detect(vid);return cods.map(c=>c.rawValue||"")}
+      if(typeof jsQR!=="function"||!vid.videoWidth) return [];
+      const k=Math.min(1,640/vid.videoWidth);cv.width=Math.round(vid.videoWidth*k);cv.height=Math.round(vid.videoHeight*k);
+      cx.drawImage(vid,0,0,cv.width,cv.height);const r=jsQR(cx.getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height,{inversionAttempts:"dontInvert"});
+      return r?[r.data]:[];
+    };
+    const loop=async()=>{
+      if(!stream) return;
+      try{for(const t of await leer()){const mm=/([A-Z]-\d{2})/.exec(t);if(mm&&puntoPorId(mm[1])){navigator.vibrate&&navigator.vibrate(120);cerrarEscaner();abrirPunto(mm[1],false);return}}}catch(e){}
+      scanTimer=setTimeout(loop,250);
+    };loop();
+  }catch(e){toast("No se pudo abrir la cámara: "+e.message,4000)}
+}
+function cerrarEscaner(){clearTimeout(scanTimer);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}const m=$("#modal");if(m)m.remove()}
+
+// ---------------- Checklist ----------------
+function abrirPunto(id,manual){
+  const a=activo();const prev=a&&a.registros.find(r=>r.punto===id);
+  if(prev && !confirm("Esta área ya se revisó en este recorrido. ¿Volver a capturarla?")) return;
+  puntoActual=id;
+  borrador={id:uid(),punto:id,hora:Date.now(),respuestas:cfg.checklist.map(()=>""),obs:"",fotos:[],manual:!!manual};
+  pantalla="checklist";render();window.scrollTo(0,0);
+}
+function renderChecklist(v){
+  const p=puntoPorId(puntoActual);
+  let h=`<div class="card"><div class="muted">${esc(p.planta)} · ${esc(p.id)}${borrador.manual?" · capturado sin QR":""}</div><h2 style="margin:4px 0">${esc(p.nombre)}</h2><div class="muted">${hora(borrador.hora)}</div></div><div class="card">`;
+  cfg.checklist.forEach((c,i)=>{const r=borrador.respuestas[i];
+    h+=`<div class="item"><p>${esc(c)}</p><div class="opciones" data-i="${i}"><button class="si ${r==="Sí"?"on":""}" data-v="Sí">Sí</button><button class="no ${r==="No"?"on":""}" data-v="No">No</button><button class="na ${r==="N/A"?"on":""}" data-v="N/A">N/A</button></div></div>`});
+  h+=`<div class="item"><p>Observaciones ${borrador.respuestas.includes("No")?"<span style='color:var(--rojo)'>(obligatorio si hay un No)</span>":""}</p><textarea id="obs" rows="3" placeholder="Describe lo que encontraste">${esc(borrador.obs)}</textarea></div>
+    <div class="item" style="border:0"><p>Fotos (máx. 3)</p><button class="btn sec chico" id="tomarFoto">📷 Tomar foto</button><div class="fotos">${borrador.fotos.map((f,i)=>`<div><img src="${f}"><button data-i="${i}">×</button></div>`).join("")}</div></div>
+    <div style="display:flex;gap:4px"><button class="btn pri" id="guardarPunto">Guardar área</button></div>
+    <button class="btn sec" id="cancelarPunto">Cancelar</button></div>`;
+  v.innerHTML=h;
+  v.querySelectorAll(".opciones").forEach(o=>o.querySelectorAll("button").forEach(b=>b.onclick=()=>{borrador.obs=$("#obs").value;borrador.respuestas[+o.dataset.i]=b.dataset.v;renderChecklist(v)}));
+  v.querySelectorAll(".fotos button").forEach(b=>b.onclick=()=>{borrador.obs=$("#obs").value;borrador.fotos.splice(+b.dataset.i,1);renderChecklist(v)});
+  $("#tomarFoto").onclick=()=>{if(borrador.fotos.length>=3){toast("Máximo 3 fotos");return}borrador.obs=$("#obs").value;$("#camFoto").value="";$("#camFoto").click()};
+  $("#cancelarPunto").onclick=()=>{if(confirm("¿Descartar esta captura?")){pantalla="inicio";borrador=null;render()}};
+  $("#guardarPunto").onclick=guardarPunto;
+  $("#obs").oninput=e=>{borrador.obs=e.target.value};
+}
+$("#camFoto").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{borrador.fotos.push(await reducir(f));}catch(err){toast("No se pudo leer la foto")}
+  renderChecklist($("#vista"));
+};
+function reducir(file){return new Promise((ok,err)=>{const img=new Image();const url=URL.createObjectURL(file);img.onload=()=>{const max=1280;let w=img.width,h=img.height;if(w>max||h>max){const k=max/Math.max(w,h);w=Math.round(w*k);h=Math.round(h*k)}const c=document.createElement("canvas");c.width=w;c.height=h;c.getContext("2d").drawImage(img,0,0,w,h);URL.revokeObjectURL(url);ok(c.toDataURL("image/jpeg",0.7))};img.onerror=err;img.src=url})}
+
+async function guardarPunto(){
+  borrador.obs=$("#obs").value.trim();
+  const falta=borrador.respuestas.findIndex(r=>!r);
+  if(falta>=0){toast("Contesta: "+cfg.checklist[falta],3500);return}
+  if(borrador.respuestas.includes("No") && !borrador.obs){toast("Escribe una observación de lo que encontraste",3500);$("#obs").focus();return}
+  let a=activo();
+  if(!a){a={id:uid(),persona,tablet,inicio:borrador.hora,fin:0,cerrado:false,registros:[],pendiente:true}}
+  a.registros=a.registros.filter(r=>r.punto!==borrador.punto);
+  a.registros.push(borrador);a.pendiente=true;a.persona=persona;
+  await guardar(a);
+  const n=new Set(a.registros.map(r=>r.punto)).size;
+  toast(n===cfg.puntos.length?"¡Todas las áreas revisadas! Termina el recorrido.":`Guardado (${n}/${cfg.puntos.length})`);
+  borrador=null;pantalla="inicio";await refrescar();window.scrollTo(0,0);
+}
+
+// ---------------- Arranque ----------------
+(async()=>{
+  await abrirDB();await cargarConfig();await refrescar();revisarConexion();
+  setInterval(revisarConexion,60000);
+  setInterval(()=>{if(pantalla==="inicio"&&!$("#modal"))render()},30000);
+  if("serviceWorker" in navigator && window.isSecureContext){navigator.serviceWorker.register("sw.js").catch(()=>{})}
+  if(navigator.storage&&navigator.storage.persist) navigator.storage.persist();
+})();
+</script>
+</body>
+</html>
